@@ -1,0 +1,65 @@
+
+*.class
+*.jar~
+
+# Build output directories
+/out/
+/build/
+/target/
+/bin/
+/dist/
+
+# SQL database files
+/database/*.db
+/database/*.db-journal
+/database/*.db-wal
+/database/*.db-shm
+*.sqlite
+*.sqlite3
+
+# Eclipse
+.project
+.classpath
+.settings/
+
+# VS Code
+.vscode/
+
+# NetBeans
+/nbproject/private/
+/nbbuild/
+/dist/
+/nbdist/
+.nb-gradle/
+
+# Windows
+Thumbs.db
+Desktop.ini
+
+# Linux
+*~
+
+# Logs and temporary files
+*.log
+*.tmp
+*.bak
+*.swp
+*.swo
+
+# Environment and local configuration
+.env
+.env.*
+
+# Ignore JAR files generally
+*.jar
+
+# Keep SQLite JDBC driver
+!/lib/
+!/lib/sqlite-jdbc.jar
+
+# Keep SQL scripts and documentation
+!*.sql
+!README.md
+
+# Archives
+*.zip
