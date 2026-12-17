@@ -2,29 +2,39 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.List;
 
-/**
- * Data Access Object (DAO) for performing CRUD and search operations
- * on the students table using JDBC PreparedStatement.
- */
+
 public class StudentDAO {
 
-    /**
-     * Inserts a new student record into the SQLite database.
-     *
-     * @param student Student object to save
-     * @return true if the student was added successfully, false otherwise
-     */
+    public List<String> getAllCourses() {
+        List<String> courses = new ArrayList<>();
+        String sql = "SELECT course_name FROM courses ORDER BY course_id ASC";
+
+        try (Connection conn = DatabaseConnection.getConnection();
+             PreparedStatement pstmt = conn.prepareStatement(sql);
+             ResultSet rs = pstmt.executeQuery()) {
+
+            while (rs.next()) {
+                courses.add(rs.getString("course_name"));
+            }
+        } catch (SQLException e) {
+            System.err.println("Error fetching courses: " + e.getMessage());
+        }
+        return courses;
+    }
+
     public boolean addStudent(Student student) {
-        String sql = "INSERT INTO students (name, roll_number, email, phone, course, semester, gender) "
+        String sql = "INSERT INTO students (name, roll_number, email, phone, course_id, semester, gender) "
                    + "VALUES (?, ?, ?, ?, ?, ?, ?)";
 
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement pstmt = conn.prepareStatement(sql)) {
 
-            setStudentParameters(pstmt, student);
+            int courseId = getOrCreateCourseId(conn, student.getCourse());
+            setStudentParameters(pstmt, student, courseId);
             return pstmt.executeUpdate() > 0;
         } catch (SQLException e) {
             System.err.println("Error adding student: " + e.getMessage());
@@ -32,15 +42,13 @@ public class StudentDAO {
         }
     }
 
-    /**
-     * Retrieves all student records ordered by ID.
-     *
-     * @return list of all students
-     */
     public List<Student> getAllStudents() {
         List<Student> students = new ArrayList<>();
-        String sql = "SELECT id, name, roll_number, email, phone, course, semester, gender "
-                   + "FROM students ORDER BY id ASC";
+        String sql = "SELECT s.id, s.name, s.roll_number, s.email, s.phone, "
+                   + "COALESCE(c.course_name, '') AS course_name, s.semester, s.gender "
+                   + "FROM students s "
+                   + "LEFT JOIN courses c ON s.course_id = c.course_id "
+                   + "ORDER BY s.id ASC";
 
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement pstmt = conn.prepareStatement(sql);
@@ -55,18 +63,14 @@ public class StudentDAO {
         return students;
     }
 
-    /**
-     * Searches students by name, roll number, or course (case-insensitive).
-     *
-     * @param keyword search text
-     * @return list of matching students
-     */
     public List<Student> searchStudents(String keyword) {
         List<Student> students = new ArrayList<>();
-        String sql = "SELECT id, name, roll_number, email, phone, course, semester, gender "
-                   + "FROM students "
-                   + "WHERE LOWER(name) LIKE ? OR LOWER(roll_number) LIKE ? OR LOWER(course) LIKE ? "
-                   + "ORDER BY id ASC";
+        String sql = "SELECT s.id, s.name, s.roll_number, s.email, s.phone, "
+                   + "COALESCE(c.course_name, '') AS course_name, s.semester, s.gender "
+                   + "FROM students s "
+                   + "LEFT JOIN courses c ON s.course_id = c.course_id "
+                   + "WHERE LOWER(s.name) LIKE ? OR LOWER(s.roll_number) LIKE ? OR LOWER(c.course_name) LIKE ? "
+                   + "ORDER BY s.id ASC";
 
         String pattern = "%" + keyword.toLowerCase() + "%";
 
@@ -88,21 +92,16 @@ public class StudentDAO {
         return students;
     }
 
-    /**
-     * Updates an existing student record in the database.
-     *
-     * @param student Student object with updated values and valid ID
-     * @return true if the record was updated, false otherwise
-     */
     public boolean updateStudent(Student student) {
         String sql = "UPDATE students "
-                   + "SET name = ?, roll_number = ?, email = ?, phone = ?, course = ?, semester = ?, gender = ? "
+                   + "SET name = ?, roll_number = ?, email = ?, phone = ?, course_id = ?, semester = ?, gender = ? "
                    + "WHERE id = ?";
 
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement pstmt = conn.prepareStatement(sql)) {
 
-            setStudentParameters(pstmt, student);
+            int courseId = getOrCreateCourseId(conn, student.getCourse());
+            setStudentParameters(pstmt, student, courseId);
             pstmt.setInt(8, student.getId());
             return pstmt.executeUpdate() > 0;
         } catch (SQLException e) {
@@ -111,12 +110,6 @@ public class StudentDAO {
         }
     }
 
-    /**
-     * Deletes a student record by ID.
-     *
-     * @param id student ID to delete
-     * @return true if a record was deleted, false otherwise
-     */
     public boolean deleteStudent(int id) {
         String sql = "DELETE FROM students WHERE id = ?";
 
@@ -131,13 +124,6 @@ public class StudentDAO {
         }
     }
 
-    /**
-     * Checks whether a roll number already exists in the database.
-     *
-     * @param rollNumber roll number to check
-     * @param excludeId  student ID to exclude (use -1 when adding a new student)
-     * @return true if a duplicate roll number exists
-     */
     public boolean isRollNumberExists(String rollNumber, int excludeId) {
         String sql = "SELECT COUNT(*) FROM students WHERE LOWER(roll_number) = LOWER(?) AND id != ?";
 
@@ -158,11 +144,6 @@ public class StudentDAO {
         return false;
     }
 
-    /**
-     * Returns the total number of students stored in the database.
-     *
-     * @return total student count
-     */
     public int getTotalStudentCount() {
         String sql = "SELECT COUNT(*) FROM students";
 
@@ -179,22 +160,40 @@ public class StudentDAO {
         return 0;
     }
 
-    /**
-     * Binds common student fields to a PreparedStatement.
-     */
-    private void setStudentParameters(PreparedStatement pstmt, Student student) throws SQLException {
+    private int getOrCreateCourseId(Connection conn, String courseName) throws SQLException {
+        String selectSQL = "SELECT course_id FROM courses WHERE course_name = ?";
+        try (PreparedStatement pstmt = conn.prepareStatement(selectSQL)) {
+            pstmt.setString(1, courseName);
+            try (ResultSet rs = pstmt.executeQuery()) {
+                if (rs.next()) {
+                    return rs.getInt("course_id");
+                }
+            }
+        }
+
+        String insertSQL = "INSERT INTO courses (course_name) VALUES (?)";
+        try (PreparedStatement pstmt = conn.prepareStatement(insertSQL, Statement.RETURN_GENERATED_KEYS)) {
+            pstmt.setString(1, courseName);
+            pstmt.executeUpdate();
+            try (ResultSet keys = pstmt.getGeneratedKeys()) {
+                if (keys.next()) {
+                    return keys.getInt(1);
+                }
+            }
+        }
+        throw new SQLException("Unable to resolve course_id for: " + courseName);
+    }
+
+    private void setStudentParameters(PreparedStatement pstmt, Student student, int courseId) throws SQLException {
         pstmt.setString(1, student.getName());
         pstmt.setString(2, student.getRollNumber());
         pstmt.setString(3, student.getEmail());
         pstmt.setString(4, student.getPhone());
-        pstmt.setString(5, student.getCourse());
+        pstmt.setInt(5, courseId);
         pstmt.setInt(6, student.getSemester());
         pstmt.setString(7, student.getGender());
     }
 
-    /**
-     * Maps a ResultSet row to a Student object.
-     */
     private Student mapRowToStudent(ResultSet rs) throws SQLException {
         return new Student(
                 rs.getInt("id"),
@@ -202,7 +201,7 @@ public class StudentDAO {
                 rs.getString("roll_number"),
                 rs.getString("email"),
                 rs.getString("phone"),
-                rs.getString("course"),
+                rs.getString("course_name"),
                 rs.getInt("semester"),
                 rs.getString("gender")
         );
